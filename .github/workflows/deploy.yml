@@ -1,0 +1,84 @@
+
+name: Sync ReWear Flutter Demo
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * *"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: rewear-demo-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Get team Flutter source
+        uses: actions/checkout@v4
+        with:
+          repository: AntreaPanagiotou/rewear_mockup
+          ref: main
+          path: source
+
+      - name: Identify source version
+        id: version
+        run: |
+          echo "sha=$(git -C source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Check if version was deployed
+        id: previous
+        uses: actions/cache/restore@v4
+        with:
+          path: .sync-marker
+          key: rewear-deployed-${{ steps.version.outputs.sha }}
+
+      - name: Set up Flutter
+        if: steps.previous.outputs.cache-hit != 'true' || github.event_name == 'workflow_dispatch'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Build Flutter web
+        if: steps.previous.outputs.cache-hit != 'true' || github.event_name == 'workflow_dispatch'
+        working-directory: source/ReWear_Flutter
+        run: |
+          flutter pub get
+          flutter build web --release --base-href /rewear-demo/
+
+      - name: Configure GitHub Pages
+        if: steps.previous.outputs.cache-hit != 'true' || github.event_name == 'workflow_dispatch'
+        uses: actions/configure-pages@v5
+
+      - name: Upload web build
+        if: steps.previous.outputs.cache-hit != 'true' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: source/ReWear_Flutter/build/web
+
+      - name: Deploy demo
+        id: deployment
+        if: steps.previous.outputs.cache-hit != 'true' || github.event_name == 'workflow_dispatch'
+        uses: actions/deploy-pages@v4
+
+      - name: Record deployed version
+        if: success() && steps.deployment.outcome == 'success'
+        run: |
+          mkdir -p .sync-marker
+          echo "${{ steps.version.outputs.sha }}" > .sync-marker/version.txt
+
+      - name: Save deployed version
+        if: success() && steps.deployment.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: .sync-marker
+          key: rewear-deployed-${{ steps.version.outputs.sha }}
